@@ -91,12 +91,23 @@ export PATH="/Users/wangtingting/miniforge3/envs/focuslog/bin:$PATH" && npm run 
   AudioContext and unload closes it. Never go back to an `<audio>` element: its `loop` leaves an audible
   gap at every turn of the track, and a 5 MB data URL as its `src` silently failed in Obsidian's Chromium.
   Decode failures must stay visible (console + Notice), with the fallback to the copy in `assets/`.
-- All three noise tracks are 20 s **seamless loops** at 192 kbps (0.48 MB each; they were 2-minute
+- The three colour noises are 20 s **seamless loops** at 192 kbps (0.48 MB each; they were 2-minute
   tracks and 81% of the bundle): the first 22 s, with the last 2 s crossfaded into the head, and a
-  hand-written LAME/Info gapless tag (encoder delay 576). Any re-encode must keep a gapless tag or the
-  loop clicks. Verify with `afconvert` (decoded length must equal the sample count, 882,000) and, if
-  possible, in a browser (Web Audio must decode exactly 20.000 s with no silent head or tail). The
-  bundle labels them `application/octet-stream`, as esbuild does for an MP3 without an ID3 header.
+  hand-written LAME/Info gapless tag (encoder delay 576). `birds_noise.mp3` (the songbirds) is a
+  39.5 s loop cut from a longer recording the same way: 43.5 s from 100.5 s in, the last 4 s
+  equal-power crossfaded into the head, gain 3.6 to sit near the others' loudness (RMS about
+  -23 dBFS, peak 0.9), 192 kbps, the same tag (delay 576, padding 1602), 0.95 MB. Any re-encode must
+  keep a gapless tag or the loop clicks. Verify with `afconvert` (decoded length must equal the sample
+  count: 882,000 for the colour noises, 1,741,950 for the birds) and, if possible, in a browser (Web
+  Audio must decode exactly 20.000 s or 39.500 s with no silent head or tail). The bundle labels them
+  `application/octet-stream`, as esbuild does for an MP3 without an ID3 header. The asset is named
+  `<choice>_noise.mp3` because `loadNoise()` falls back to that path when the data URL fails to decode.
+- A stored noise choice is always read through `noiseChoice()` in `main.tsx`: a name this build has no
+  track for counts as muted. A sync service can put an older `main.js` beside newer settings; without
+  the guard the picker rested on no option at all (in the float that left nothing to hover) while the
+  track still played from `assets/`. Adding a noise touches: the asset, its import and `NOISE_SRC`, the
+  `NoiseChoice` type, one option in each picker (`NoiseControl` in the panel; `mkNoise` and its
+  `toggleClass` line in the float) and one colour rule per picker in `styles.css`.
 - The eye break opens its **own hidden, non-focusable BrowserWindow** (a macOS panel) shown inactive, so
   Obsidian never jumps in front of the user's current app. Never go back to an Obsidian popout leaf for
   it, and never use Electron's simple full screen (it rendered a blank window).
@@ -127,6 +138,11 @@ export PATH="/Users/wangtingting/miniforge3/envs/focuslog/bin:$PATH" && npm run 
   (raw strings, triple-single-quoted when the text contains `"""` or backslashes).
 - Icons are exact Flaticon UIcons vectors supplied by the user (see README credits); do
   not redraw them. If an asset is gated or missing, say so and ask instead of approximating.
+  One exception in origin, not in rule: the songbirds' bird is UIcons `bird` (solid rounded)
+  taken, with the user's go-ahead, from Flaticon's own `uicons-solid-rounded` font because no
+  SVG had been supplied. The glyph outline is scaled from the font's 300-unit em to the 24 box;
+  the same route, run on `volume-slash`, overlays the SVG the user supplied, which is how the
+  scale was checked.
 - The float window's timers are the unthrottled clock; deadline-based countdowns
   (restart→Reflect, urge wave) live in the plugin core so both surfaces mirror one state.
 - `resolveOverlaps` pins anchors (meals, meetings, locked, placed) and processes in start
