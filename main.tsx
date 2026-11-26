@@ -15,19 +15,31 @@ const FLT_PLUS = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
 const FLT_PLAY = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M20.492,7.969,10.954.975A5,5,0,0,0,3,5.005V19a4.994,4.994,0,0,0,7.954,4.03l9.538-6.994a5,5,0,0,0,0-8.062Z"/></svg>`;
 const FLT_PAUSE = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M6.5,0A3.5,3.5,0,0,0,3,3.5v17a3.5,3.5,0,0,0,7,0V3.5A3.5,3.5,0,0,0,6.5,0Z"/><path d="M17.5,0A3.5,3.5,0,0,0,14,3.5v17a3.5,3.5,0,0,0,7,0V3.5A3.5,3.5,0,0,0,17.5,0Z"/></svg>`;
 const FLT_ROTATE_LEFT = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M1.611,12c.759,0,1.375,.57,1.485,1.32,.641,4.339,4.389,7.68,8.903,7.68,5.476,0,9.827-4.917,8.867-10.569-.453-2.665-2.148-5.023-4.523-6.313-3.506-1.903-7.48-1.253-10.18,1.045l1.13,1.13c.63,.63,.184,1.707-.707,1.707H2c-.552,0-1-.448-1-1V2.414c0-.891,1.077-1.337,1.707-.707l1.332,1.332C7.6-.115,12.921-1.068,17.637,1.408c3.32,1.743,5.664,5.027,6.223,8.735,1.122,7.437-4.633,13.857-11.86,13.857-6.021,0-11.021-4.457-11.872-10.246-.135-.92,.553-1.754,1.483-1.754Z"/></svg>`;
-// Background-noise picker glyphs: a struck speaker for muted, a waveform for the two
-// noises (told apart by color, not shape: white, pink, brown). Sized by the .flt-noise svg rule.
+// Background-noise picker glyphs: a struck speaker for muted, a waveform for the three colour
+// noises (told apart by color, not shape: white, pink, brown) and a bird for the songbirds.
+// Sized by the .flt-noise svg rule.
 const FLT_NOISE_MUTE = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="m23.707,22.293c.391.391.391,1.023,0,1.414-.195.195-.451.293-.707.293s-.512-.098-.707-.293L.293,1.707C-.098,1.316-.098.684.293.293S1.316-.098,1.707.293l4.628,4.628C8.142,2.461,10.839.757,13.828.207c.288-.056.593.025.82.215.229.19.36.472.36.769v12.404l1.688,1.688c1.806-1.817,1.803-4.763-.01-6.576-.391-.391-.391-1.023,0-1.414.391-.391,1.023-.391,1.414,0,2.592,2.592,2.596,6.808.01,9.404l1.44,1.44c3.316-3.481,3.266-9.011-.152-12.43-.391-.391-.391-1.023,0-1.414s1.023-.391,1.414,0c4.198,4.198,4.249,10.997.152,15.258l2.742,2.742ZM.009,10v4c0,2.757,2.243,5,5,5h1.269c1.807,2.502,4.53,4.237,7.551,4.793.06.011.12.017.181.017.232,0,.459-.081.64-.231.229-.19.36-.472.36-.769v-3.579L1.881,6.103C.74,7.02.009,8.426.009,10Z"/></svg>`;
 const FLT_NOISE_WAVE = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="m18,17c-.553,0-1-.447-1-1v-8c0-.553.447-1,1-1s1,.447,1,1v8c0,.553-.447,1-1,1Zm-3,6V1c0-.553-.447-1-1-1s-1,.447-1,1v22c0,.553.447,1,1,1s1-.447,1-1Zm8-4V5c0-.553-.447-1-1-1s-1,.447-1,1v14c0,.553.447,1,1,1s1-.447,1-1Zm-12,0V5c0-.553-.447-1-1-1s-1,.447-1,1v14c0,.553.447,1,1,1s1-.447,1-1Zm-4-3v-8c0-.553-.447-1-1-1s-1,.447-1,1v8c0,.553.447,1,1,1s1-.447,1-1Zm-4-2v-4c0-.553-.447-1-1-1s-1,.447-1,1v4c0,.553.447,1,1,1s1-.447,1-1Z"/></svg>`;
+// The songbirds' glyph: UIcons "bird" (solid rounded), the outline of the glyph in Flaticon's
+// own uicons-solid-rounded font, scaled from its 300-unit em to the 24-unit box.
+const FLT_NOISE_BIRD = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M3.52 16.96H1.76Q0 14.24 0 11.04V6.96Q0 6.56 0.28 6.28Q0.56 6 1 6Q1.44 6 1.72 6.28Q2 6.56 2 7.04Q2 8.64 3.16 9.8Q4.32 10.96 6 10.96Q7.04 10.96 8 10.48V12.48Q8 14.4 6.68 15.68Q5.36 16.96 3.52 16.96ZM24 7.28Q24 7.6 23.8 7.88Q23.6 8.16 23.28 8.32L22 8.88V10.96Q22 13.44 20.96 15.64Q19.92 17.84 18.12 19.4Q16.32 20.96 14 21.6V22.96Q14 23.44 13.72 23.72Q13.44 24 13 24Q12.56 24 12.28 23.72Q12 23.44 12 22.96V21.92L11.04 22L10 21.92V22.96Q10 23.44 9.72 23.72Q9.44 24 9 24Q8.56 24 8.28 23.72Q8 23.44 8 22.96V21.6Q5.44 20.88 3.44 18.96H3.52Q5.28 18.96 6.76 18.12Q8.24 17.28 9.12 15.76Q10 14.24 10 12.48V6.24Q10 4.64 10.76 3.24Q11.52 1.84 12.8 0.96Q14.08 0.08 15.72 0Q17.36 -0.08 18.76 0.64Q20.16 1.36 21.04 2.68Q21.92 4 22 5.6L23.28 6.24Q23.6 6.32 23.8 6.6Q24 6.88 24 7.28ZM18 5.52Q18 4.88 17.56 4.44Q17.12 4 16.48 4Q15.84 4 15.4 4.44Q14.96 4.88 14.96 5.52Q14.96 6.16 15.4 6.6Q15.84 7.04 16.48 7.04Q17.12 7.04 17.56 6.6Q18 6.16 18 5.52Z"/></svg>`;
 // The early-finish tick: the exact check.svg vector (the routine done-badge's tick).
 const FLT_CHECK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 507.506 507.506" fill="currentColor"><path d="M163.865,436.934c-14.406,0.006-28.222-5.72-38.4-15.915L9.369,304.966c-12.492-12.496-12.492-32.752,0-45.248l0,0c12.496-12.492,32.752-12.492,45.248,0l109.248,109.248L452.889,79.942c12.496-12.492,32.752-12.492,45.248,0l0,0c12.492,12.496,12.492,32.752,0,45.248L202.265,421.019C192.087,431.214,178.271,436.94,163.865,436.934z"/></svg>`;
 import starImg from "./assets/star.png";
-// The three noises ship inside main.js (dataurl imports), so the plugin is one
+// The four noises ship inside main.js (dataurl imports), so the plugin is one
 // self-contained piece: sync and fresh installs need no extra files or folders.
 import whiteNoiseMp3 from "./assets/white_noise.mp3";
 import pinkNoiseMp3 from "./assets/pink_noise.mp3";
 import brownNoiseMp3 from "./assets/brown_noise.mp3";
-const NOISE_SRC: Record<string, string> = { white: whiteNoiseMp3, pink: pinkNoiseMp3, brown: brownNoiseMp3 };
+import birdsNoiseMp3 from "./assets/birds_noise.mp3";
+const NOISE_SRC: Record<string, string> = { white: whiteNoiseMp3, pink: pinkNoiseMp3, brown: brownNoiseMp3, birds: birdsNoiseMp3 };
+// A stored choice this build has no track for reads as muted. That happens when the bundle is
+// older than the settings beside it (a sync can bring an older main.js back): the picker then
+// rested on no option at all, which in the float left nothing to hover, while the track still
+// played from the copy in assets/.
+function noiseChoice(v: any): NoiseChoice {
+  return typeof v === "string" && typeof NOISE_SRC[v] === "string" ? (v as NoiseChoice) : "off";
+}
 
 // The noises reach the ear through Web Audio, not an <audio> element: a decoded buffer on an
 // AudioBufferSourceNode loops sample-accurately, while the element's `loop` left an audible gap
@@ -151,7 +163,7 @@ export interface FocusLogSettings extends EyeBreakSettings {
   noiseVolume: number;       // loudness percent, 0-100
 }
 
-export type NoiseChoice = "off" | "white" | "pink" | "brown";
+export type NoiseChoice = "off" | "white" | "pink" | "brown" | "birds";
 
 const DEFAULT_SETTINGS: FocusLogSettings = {
   ...DEFAULT_EYE_SETTINGS,
@@ -1291,13 +1303,14 @@ export default class FocusLogPlugin extends Plugin {
     this.floatSubs.forEach((fn) => { try { fn(); } catch {} });
   }
 
-  // Derives what should be sounding from engine state + settings and nudges the element
+  // Derives what should be sounding from engine state + settings and touches the audio graph
   // only on differences: the engine emits every second, so every write here is guarded.
-  // Element pause keeps currentTime, which is exactly the pause-holds-resume-continues rule.
+  // A suspended context keeps its place in the loop, which is exactly the
+  // pause-holds-resume-continues rule.
   updateNoise() {
     const st = this.data ? this.data.settings : null;
     const s = this.timer ? this.timer.getState() : null;
-    const want: NoiseChoice = !s || !st ? "off" : s.breakRunning ? (st.noiseBreak || "off") : s.running ? (st.noiseFocus || "off") : "off";
+    const want: NoiseChoice = !s || !st ? "off" : s.breakRunning ? noiseChoice(st.noiseBreak) : s.running ? noiseChoice(st.noiseFocus) : "off";
     if (want === "off" || !st) {
       if (this.noiseCtx && this.noiseCtx.state === "running") this.noiseCtx.suspend().catch(() => {});
       return;
@@ -2356,7 +2369,7 @@ export default class FocusLogPlugin extends Plugin {
       toggleFloating: () => self.toggleFloating(),
       floatingOpen: () => self.isFloatingOpen(),
       onFloatChange: (fn: () => void) => self.onFloatChange(fn),
-      getNoise: () => ({ focus: self.data.settings.noiseFocus || "off", break: self.data.settings.noiseBreak || "off", volume: self.data.settings.noiseVolume ?? 40 }),
+      getNoise: () => ({ focus: noiseChoice(self.data.settings.noiseFocus), break: noiseChoice(self.data.settings.noiseBreak), volume: self.data.settings.noiseVolume ?? 40 }),
       setNoise: (phase: "focus" | "break", v: NoiseChoice) => self.setNoisePref(phase, v),
       onNoiseChange: (fn: () => void) => self.onNoiseChange(fn),
     };
@@ -2542,7 +2555,7 @@ class FloatTimerView extends ItemView {
     this.els.urge.setAttribute("aria-label", "urge to switch? surf it: 90 quiet seconds, no questions; outlasting it is counted");
     this.els.urge.onclick = () => this.plugin.beginUrgeWave();
     // Background-noise picker, top right: rests as the active choice; hover opens all
-    // three. It edits the choice for whatever phase the float is showing.
+    // five. It edits the choice for whatever phase the float is showing.
     this.els.noise = wrap.createDiv({ cls: "flt-noise" });
     const mkNoise = (cls: string, svg: string, val: NoiseChoice, label: string) => {
       const b = this.els.noise.createEl("button", { cls: "flt-noise-opt " + cls });
@@ -2555,6 +2568,7 @@ class FloatTimerView extends ItemView {
     this.els.noiseWhite = mkNoise("flt-noise-white", FLT_NOISE_WAVE, "white", "background noise: white noise");
     this.els.noisePink = mkNoise("flt-noise-pink", FLT_NOISE_WAVE, "pink", "background noise: pink noise");
     this.els.noiseBrown = mkNoise("flt-noise-brown", FLT_NOISE_WAVE, "brown", "background noise: brown noise");
+    this.els.noiseBirds = mkNoise("flt-noise-birds", FLT_NOISE_BIRD, "birds", "background noise: songbirds");
     // The countdown face: covers the whole float, making everything beneath unclickable.
     this.els.rcWrap = wrap.createDiv({ cls: "flt-rc" });
     this.els.rcWrap.createDiv({ cls: "flt-rc-title", text: "Off to the wave in" });
@@ -2602,7 +2616,7 @@ class FloatTimerView extends ItemView {
     if (s.running || s.adopted) this.sawRun = true; // live now, or adopted back from a quit
     if (this.els.noise) {
       // The picker mirrors the choice for the phase on screen (the break pref during a break).
-      const cur = s.breakActive ? (this.plugin.data.settings.noiseBreak || "off") : (this.plugin.data.settings.noiseFocus || "off");
+      const cur = noiseChoice(s.breakActive ? this.plugin.data.settings.noiseBreak : this.plugin.data.settings.noiseFocus);
       const nkey = (s.breakActive ? "b" : "f") + ":" + cur;
       if (nkey !== this.lastNoiseKey) {
         this.lastNoiseKey = nkey;
@@ -2610,6 +2624,7 @@ class FloatTimerView extends ItemView {
         this.els.noiseWhite.toggleClass("is-active", cur === "white");
         this.els.noisePink.toggleClass("is-active", cur === "pink");
         this.els.noiseBrown.toggleClass("is-active", cur === "brown");
+        this.els.noiseBirds.toggleClass("is-active", cur === "birds");
       }
     }
     const phase = this.phaseOf(s);
@@ -3205,7 +3220,7 @@ class FocusLogSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Background noise volume")
-      .setDesc("How loud the white, pink or brown noise plays, as a percent. The noise itself is chosen next to the timer - one choice for focus, one for breaks.")
+      .setDesc("How loud the white, pink, brown or songbird noise plays, as a percent. The noise itself is chosen next to the timer - one choice for focus, one for breaks.")
       .addText((t) =>
         t.setValue(String(this.plugin.data.settings.noiseVolume ?? 40)).onChange(async (v) => {
           const n = Math.max(0, Math.min(100, Math.round(Number(v)) || 0));

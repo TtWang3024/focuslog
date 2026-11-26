@@ -32,7 +32,7 @@ Everything can be written into your daily notes: pomodoro blocks, pause reasons,
 - [Study icons created by Mihimihi - Flaticon](https://www.flaticon.com/free-icons/study)
 - [Table lamp icons created by Freepik - Flaticon](https://www.flaticon.com/free-icons/table-lamp)
 - [Notebook icons created by Freepik - Flaticon](https://www.flaticon.com/free-icons/notebook)
-- [UIcons by Flaticon](https://www.flaticon.com/uicons): the play, pause, plus, minus, seedling, sea-wave, shuffle, walking, stomach, water and angle-fold control icons.
+- [UIcons by Flaticon](https://www.flaticon.com/uicons): the play, pause, plus, minus, seedling, sea-wave, shuffle, walking, stomach, water, bird and angle-fold control icons.
 - The urge surf's icons (sun, moon, cactus, lily, and the rabbit body map) come from [Hold](https://github.com/TtWang3024/pause), the Chrome extension that view grew out of.
 
 ## Build

@@ -684,7 +684,7 @@ function VolumeSlashIcon({ size = 14 }: any) {
     </svg>
   );
 }
-// One waveform for every noise; the picker tells white, pink and brown apart by color alone.
+// One waveform for the three colour noises; the picker tells white, pink and brown apart by color alone.
 function WaveformIcon({ size = 14 }: any) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" stroke="none" style={{ display: "block" }}>
@@ -692,16 +692,26 @@ function WaveformIcon({ size = 14 }: any) {
     </svg>
   );
 }
+// The songbirds' glyph: UIcons "bird" (solid rounded), the outline of the glyph in Flaticon's
+// own uicons-solid-rounded font, scaled from its 300-unit em to the 24-unit box.
+function BirdIcon({ size = 14 }: any) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" stroke="none" style={{ display: "block" }}>
+      <path d="M3.52 16.96H1.76Q0 14.24 0 11.04V6.96Q0 6.56 0.28 6.28Q0.56 6 1 6Q1.44 6 1.72 6.28Q2 6.56 2 7.04Q2 8.64 3.16 9.8Q4.32 10.96 6 10.96Q7.04 10.96 8 10.48V12.48Q8 14.4 6.68 15.68Q5.36 16.96 3.52 16.96ZM24 7.28Q24 7.6 23.8 7.88Q23.6 8.16 23.28 8.32L22 8.88V10.96Q22 13.44 20.96 15.64Q19.92 17.84 18.12 19.4Q16.32 20.96 14 21.6V22.96Q14 23.44 13.72 23.72Q13.44 24 13 24Q12.56 24 12.28 23.72Q12 23.44 12 22.96V21.92L11.04 22L10 21.92V22.96Q10 23.44 9.72 23.72Q9.44 24 9 24Q8.56 24 8.28 23.72Q8 23.44 8 22.96V21.6Q5.44 20.88 3.44 18.96H3.52Q5.28 18.96 6.76 18.12Q8.24 17.28 9.12 15.76Q10 14.24 10 12.48V6.24Q10 4.64 10.76 3.24Q11.52 1.84 12.8 0.96Q14.08 0.08 15.72 0Q17.36 -0.08 18.76 0.64Q20.16 1.36 21.04 2.68Q21.92 4 22 5.6L23.28 6.24Q23.6 6.32 23.8 6.6Q24 6.88 24 7.28ZM18 5.52Q18 4.88 17.56 4.44Q17.12 4 16.48 4Q15.84 4 15.4 4.44Q14.96 4.88 14.96 5.52Q14.96 6.16 15.4 6.6Q15.84 7.04 16.48 7.04Q17.12 7.04 17.56 6.6Q18 6.16 18 5.52Z" />
+    </svg>
+  );
+}
 // The background-noise picker: rests as just the active choice; hovering slides the other
-// three open (the fl-noise rules in styles.css). The open tray is an overlay hung off the
+// four open (the fl-noise rules in styles.css). The open tray is an overlay hung off the
 // right edge of a fixed 28px slot, so hovering never widens the bar: when the wider bar
-// wrapped under the cursor, the row flickered open and shut. Muted, white, pink, brown.
+// wrapped under the cursor, the row flickered open and shut. Muted, white, pink, brown, songbirds.
 function NoiseControl({ value, onPick }: any) {
   const opts: [string, any, string][] = [
     ["off", VolumeSlashIcon, "muted"],
     ["white", WaveformIcon, "white noise"],
     ["pink", WaveformIcon, "pink noise"],
     ["brown", WaveformIcon, "brown noise"],
+    ["birds", BirdIcon, "songbirds"],
   ];
   return (
     <span className="fl-noise" style={{ position: "relative", display: "inline-flex", width: 28, height: 24, flexShrink: 0, marginBottom: 4 }}>
