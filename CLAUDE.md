@@ -127,6 +127,27 @@ export PATH="/Users/wangtingting/miniforge3/envs/focuslog/bin:$PATH" && npm run 
   start screen. Its controls write straight to the timer engine (task, length, expected rating, break
   feeling), so the float and the panel stay in step. It uses a custom task list, not a native `<select>`,
   because a window that never takes focus may not open native drop-downs reliably.
+- Everything rearranged by hand in the Plan view moves one way, which the user chose over a line marking
+  the drop place (do not bring the line back): what is grabbed follows the pointer, and the rest slide
+  aside at once to show where it would land. These drags run on **pointer events, not HTML5 drag and
+  drop**. The single-column lists (routine sessions, task rows) share one engine, `liftGrip` and
+  `liftLook`: the lifted box's transform is written straight to the element, React only holds the
+  landing place, and that place is read against the list with the box taken out (`routineLiftTarget`),
+  so boxes of different heights cannot flip back and forth. A task row trades places only with rows of
+  its own tier, because the tier sort would undo anything else.
+- Routine steps (pills) wrap, so their drag draws the list as if the step had already landed: an unseen
+  stand-in holds the place, a copy rides with the pointer, and the neighbours slide by FLIP
+  (`flipNote`). While a step is carried, every session keeps at least the height it started with
+  (`pillDrag.hold`): a session that shrank would pull the list up under a still pointer and the landing
+  place would hop. The place is read from layout offsets, not from rects, which a slide under way
+  moves, and once more at the release, so a quick flick lands where it is let go. On touch-first
+  devices the pills keep the built-in drag.
+- Finished routine pomodoros rise to the top **for today only** (`routineSessionOrder`): the display is
+  re-ranked, the stored seats are not, so tomorrow starts in the arranged order. Titles are places in
+  today's order. A finished session has no grip and nothing lands above the finished ones; moving the
+  others re-seats only the unfinished (`routineSeatsAfterMove`). The session grip (`.fl-rgrip`) hangs
+  in the card's 16 px margin and shows while the title line is hovered, so nothing shifts. The add
+  pill has its own row under the sessions, because it would otherwise hop between sessions as they move.
 - In the bundle every top-level name must stay unique: hand-mirrored modules share one scope, so a
   clash either fails to parse or silently overrides another module.
 
