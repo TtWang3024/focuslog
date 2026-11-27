@@ -24,7 +24,7 @@ import treeSpring from "./assets/tree-spring.png";
 import treeSummer from "./assets/tree-summer.png";
 import treeAutumn from "./assets/tree-autumn.png";
 import treeWinter from "./assets/tree-winter.png";
-const { useState, useEffect, useRef, useCallback } = React;
+const { useState, useEffect, useLayoutEffect, useRef, useCallback } = React;
 
 // The rabbit picker inside React: the plain-DOM BreakRabbit owns its node, React only feeds it
 // the activities and the picks (it repaints only when what it shows changes).
@@ -1408,6 +1408,48 @@ function SessionEditRow({ draft, setDraft, settings, onSave, onCancel }: any) {
   );
 }
 
+// --- Moving a routine session by hand -------------------------------------------------
+// A lifted session leaves its place and the others close up. Measured against that closed-up
+// list, the place nearest its top edge `y` depends on `y` alone, never on where the gap is
+// open at the moment, so sessions of different heights cannot flip back and forth under a
+// still pointer. `tops` and `hs` are the sessions' tops and heights as the drag began, `gap`
+// the space between two of them, `from` the lifted one. The answer counts the others above.
+function routineLiftTarget(tops: number[], hs: number[], gap: number, from: number, y: number): number {
+  let t = tops[0], k = 0;
+  for (let i = 0; i < tops.length; i++) {
+    if (i === from) continue;
+    if (t + hs[i] / 2 >= y) break;
+    k++; t += hs[i] + gap;
+  }
+  return k;
+}
+// The same list laid out with the lifted session seated at place `k`: for every session, its
+// place and its top. The others slide to these tops; the lifted one glides to its own when let go.
+function routineLiftPreview(tops: number[], hs: number[], gap: number, from: number, k: number): { place: number[]; top: number[] } {
+  const n = tops.length, place: number[] = new Array(n).fill(-1), top: number[] = new Array(n).fill(0);
+  let t = tops[0], p = 0;
+  const seat = (i: number) => { place[i] = p; top[i] = t; t += hs[i] + gap; p++; };
+  for (let i = 0; i < n; i++) {
+    if (i === from) continue;
+    if (p === k) seat(from);
+    seat(i);
+  }
+  if (place[from] < 0) seat(from);   // landing below the last one
+  return { place, top };
+}
+// After a session moves from place `from` to place `k` of today's order: which stored seat each
+// session takes. `order` lists stored seats in today's order, its first `finished` entries being
+// the finished sessions. Those keep their seats (their place on top is only for today); the
+// others take the remaining seats in their new order. Returns, seat by seat, the old seat moving in.
+function routineSeatsAfterMove(order: number[], finished: number, from: number, k: number): number[] {
+  const shown = order.slice();
+  shown.splice(k, 0, shown.splice(from, 1)[0]);
+  const fin: any = {}; order.slice(0, finished).forEach((s) => { fin[s] = true; });
+  const rest = shown.filter((s) => !fin[s]);
+  let r = 0;
+  return order.map((_, seat) => (fin[seat] ? seat : rest[r++]));
+}
+
 export default function FocusLogApp({ api }: any) {
   const init = api.getInitial();
   const [sessions, setSessions] = useState<any[]>(init.sessions);
@@ -1655,6 +1697,185 @@ export default function FocusLogApp({ api }: any) {
   const [newNight, setNewNight] = useState("");
   const [routineDrag, setRoutineDrag] = useState<{ w: string; i: number } | null>(null);
   const [routineOver, setRoutineOver] = useState<{ w: string; i: number } | null>(null);
+  // --- Rearranging by hand: one feel for sessions, task rows and steps ----------------------
+  // The user chose this over a line marking the drop place: what is grabbed follows the
+  // pointer, and the rest slide aside at once to show where it would land.
+  //
+  // `lift`: a box lifted out of a single-column list, a routine session ("session:night") or
+  // a task row ("task:work"). The drag runs on pointer events: the lifted box follows the
+  // pointer (its transform is written straight to the element, never through React), the
+  // others slide to open the place it would land in, and only that place, `k`, lives in
+  // state. `from` and `k` are places in the list; `tops`, `hs` and `gap` are the layout
+  // measured as the drag began; `settle` is set once the box is let go.
+  const [lift, setLift] = useState<{ list: string; from: number; k: number; tops: number[]; hs: number[]; gap: number; settle?: number } | null>(null);
+  const liftPtr = useRef<any>(null);     // that drag's pointer bookkeeping
+  // `pillDrag`: a routine step (a pill) in flight. Pills flow in rows and wrap, so there the
+  // list itself is drawn as if the step had already landed (`seat`: the session's stored seat,
+  // `at`: its place among that session's other steps), an unseen stand-in of its size
+  // (`wd` by `ht`) holding the place, while a copy of the pill rides with the pointer. `hold`
+  // keeps every session at least as tall as it was when the step was picked up: a session that
+  // shrank as the step left it would pull the list up under a still pointer, and the landing
+  // place would hop. The heights settle, with a slide, once the step has landed.
+  const [pillDrag, setPillDrag] = useState<{ w: string; id: string; seat: number; at: number; wd: number; ht: number; hold: number[] } | null>(null);
+  const pillPtr = useRef<any>(null);     // that drag's pointer bookkeeping
+  const pillGhost = useRef<any>(null);   // the copy riding with the pointer
+  const flipFrom = useRef<any>(null);    // where things stood just before a change re-flowed them
+  // What every such drag shares. The pane that scrolls the list must not grow a scrollbar when
+  // something is carried sideways, and near its top or bottom edge the list creeps under a
+  // still pointer: `again` re-reads the drag when it has (or when the wheel turned), `each`
+  // runs on every frame.
+  const dragBegin = (p: any, from: any, again: () => void, each?: () => void) => {
+    let sc: any = from && from.parentElement;
+    while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement;
+    p.scroller = sc || null; p.s0 = sc ? sc.scrollTop : 0; p.seen = p.s0; p.sMax = sc ? sc.scrollHeight - sc.clientHeight : 0;
+    if (sc) { p.ox = sc.style.overflowX; sc.style.overflowX = "hidden"; }
+    const creep = () => {
+      if (p.over) return;
+      if (sc) {
+        const r = sc.getBoundingClientRect(), edge = 44;
+        const v = p.y < r.top + edge ? -(r.top + edge - p.y) / 5 : p.y > r.bottom - edge ? (p.y - (r.bottom - edge)) / 5 : 0;
+        if (v) sc.scrollTop = Math.max(0, Math.min(p.sMax, sc.scrollTop + Math.max(-12, Math.min(12, v))));
+        if (sc.scrollTop !== p.seen) { p.seen = sc.scrollTop; again(); }
+      }
+      if (each) each();
+      p.raf = requestAnimationFrame(creep);
+    };
+    p.raf = requestAnimationFrame(creep);
+  };
+  const dragStop = (p: any) => { p.over = true; cancelAnimationFrame(p.raf); };
+  const dragTidy = (p: any) => { if (p.scroller) p.scroller.style.overflowX = p.ox || ""; };
+  // If the handle of a drag leaves the page mid-drag (its card changes places when the day's
+  // phase turns), no pointerup reaches it. Any later press or release anywhere then lets go.
+  const dragLive = !!lift || !!pillDrag;
+  useEffect(() => {
+    if (!dragLive) return;
+    const heal = () => {
+      const p = liftPtr.current, q = pillPtr.current;
+      if (!p || !(p.grip && p.grip.isConnected)) {
+        if (p) { dragStop(p); dragTidy(p); window.clearTimeout(p.timer); if (p.box) p.box.style.transform = ""; }
+        liftPtr.current = null; setLift(null);
+      }
+      if (!q || !(q.root && q.root.isConnected)) {
+        if (q) { dragStop(q); dragTidy(q); window.clearTimeout(q.timer); }
+        pillPtr.current = null; setPillDrag(null);
+      }
+    };
+    const kinds = ["pointerdown", "pointerup", "pointercancel"];
+    kinds.forEach((k) => window.addEventListener(k, heal, true));
+    return () => kinds.forEach((k) => window.removeEventListener(k, heal, true));
+  }, [dragLive]);
+
+  // The grip of a box in a single-column list. `rules()` is read from the newest render: the
+  // range of places the box may land in, and what to do once it has landed. Nothing lifts until
+  // the pointer has travelled a little: a mere press changes nothing. Then the layout is
+  // measured once, and from there every move writes the lifted box's transform directly and
+  // re-reads the landing place; React only hears of it when that place changes.
+  const liftFollow = (p: any) => {
+    p.seen = p.scroller ? p.scroller.scrollTop : 0;
+    // Free to follow the pointer, but not to leave the list far behind: past its ends the box
+    // would stretch the pane's scroll range.
+    const dy = Math.max(p.dyMin, Math.min(p.dyMax, p.y - p.y0 + (p.seen - p.s0)));
+    p.box.style.transform = `translate(${p.x - p.x0}px, ${dy}px)`;
+    const k = Math.max(p.lo, Math.min(p.hi, routineLiftTarget(p.tops, p.hs, p.gap, p.from, p.tops[p.from] + dy)));
+    if (k !== p.k) { p.k = k; setLift((s: any) => (s ? { ...s, k } : s)); }
+  };
+  const liftGrip = (list: string, index: number, rules: () => { lo: number; hi: number; commit: (from: number, k: number) => void }) => {
+    const mine = (e: any) => { const p = liftPtr.current; return p && p.list === list && p.id === e.pointerId && !p.over ? p : null; };
+    const abort = (e: any) => {
+      const p = mine(e); if (!p) return;
+      dragStop(p); dragTidy(p);
+      if (p.box) p.box.style.transform = "";
+      liftPtr.current = null; setLift(null);
+    };
+    return {
+      onPointerDown: (e: any) => {
+        if (e.button !== 0 || lift || pillDrag || liftPtr.current || pillPtr.current) return;
+        e.preventDefault();
+        const grip = e.currentTarget as HTMLElement;
+        try { grip.setPointerCapture(e.pointerId); } catch {}
+        liftPtr.current = { list, from: index, id: e.pointerId, grip, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, live: false };
+      },
+      onPointerMove: (e: any) => {
+        const p = mine(e); if (!p) return;
+        p.x = e.clientX; p.y = e.clientY;
+        if (!p.live) {
+          if (Math.abs(p.x - p.x0) + Math.abs(p.y - p.y0) < 4) return;
+          const box = p.grip.closest("[data-lift]") as HTMLElement | null;
+          const boxes = (Array.from((rootRef.current || document).querySelectorAll("[data-lift]")) as HTMLElement[]).filter((b) => b.getAttribute("data-lift") === list);
+          if (!box || boxes[p.from] !== box) { liftPtr.current = null; return; }
+          const rs = boxes.map((b) => b.getBoundingClientRect());
+          p.tops = rs.map((r) => r.top - rs[0].top); p.hs = rs.map((r) => r.height); p.gap = rs.length > 1 ? rs[1].top - rs[0].bottom : 0;
+          const r = rules(); p.lo = r.lo; p.hi = r.hi;
+          const end = p.tops[p.tops.length - 1] + p.hs[p.hs.length - 1];
+          p.dyMin = -p.tops[p.from] - 48; p.dyMax = end - p.tops[p.from] - p.hs[p.from] + 48;
+          p.box = box; p.k = p.from; p.live = true;
+          dragBegin(p, box, () => liftFollow(p));
+          setLift({ list, from: p.from, k: p.from, tops: p.tops, hs: p.hs, gap: p.gap });
+        }
+        liftFollow(p);
+      },
+      // Let go: the box glides into the open place, then the new order is committed. The list
+      // already shows that order, so the commit moves nothing.
+      onPointerUp: (e: any) => {
+        const p = mine(e); if (!p) return;
+        if (!p.live) { liftPtr.current = null; return; }
+        dragStop(p);
+        const settle = routineLiftPreview(p.tops, p.hs, p.gap, p.from, p.k).top[p.from] - p.tops[p.from];
+        setLift((s: any) => (s ? { ...s, k: p.k, settle } : s));
+        const land = rules().commit;
+        p.timer = window.setTimeout(() => { if (liftPtr.current === p) liftPtr.current = null; dragTidy(p); land(p.from, p.k); setLift(null); }, 175);
+      },
+      onPointerCancel: abort, onLostPointerCapture: abort,
+    };
+  };
+  // How the box at place `index` of `list` shows while a lift is on: the place it would hold
+  // (the routine titles are places), and what to add to its style. The others slide to where
+  // they would end up. The lifted one rides above them, its transform the pointer's until it
+  // is let go, when it glides to the open place and its shadow fades. With `ground` it also
+  // gets an opaque ground and a ring of the card's colour, which pads it without moving
+  // anything: a session has no background of its own.
+  const liftPv = lift ? routineLiftPreview(lift.tops, lift.hs, lift.gap, lift.from, lift.k) : null;
+  const liftLook = (list: string, index: number, ground?: boolean): { place: number; lifted: boolean; style: any } => {
+    if (!lift || !liftPv || lift.list !== list || index < 0 || index >= lift.tops.length) return { place: index, lifted: false, style: null };
+    if (index !== lift.from) return { place: liftPv.place[index], lifted: false, style: { transform: `translateY(${liftPv.top[index] - lift.tops[index]}px)`, transition: "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)" } };
+    const shade = `0 10px 24px rgba(43, 39, 35, ${lift.settle != null ? 0 : 0.22})`;
+    const style: any = { zIndex: 5, boxShadow: ground ? `0 0 0 6px ${C.card}, ${shade}` : shade, transition: "box-shadow 160ms ease" };
+    if (ground) { style.background = C.card; style.borderRadius = 6; }
+    if (lift.settle != null) { style.transform = `translate(0px, ${lift.settle}px)`; style.transition = "transform 160ms ease, box-shadow 160ms ease"; }
+    return { place: liftPv.place[index], lifted: true, style };
+  };
+
+  // A change that re-flows the routine lists (a tick that re-ranks the sessions, a step shown
+  // in a new place) is played as a slide: `flipNote` records where the sessions and the pills
+  // stand just before the change, and after it each travels from there to where it now is.
+  // The `rider`, if any, rides above the rest on an opaque ground.
+  const flipNote = (rider?: string | null, dur?: number) => {
+    const pos: any = {};
+    (rootRef.current || document).querySelectorAll("[data-rkey], [data-rpill^='armed:']").forEach((el: any) => { const r = el.getBoundingClientRect(); pos[el.getAttribute("data-rkey") || el.getAttribute("data-rpill")] = { l: r.left, t: r.top }; });
+    flipFrom.current = { pos, rider: rider || null, dur: dur || 260 };
+  };
+  useLayoutEffect(() => {
+    const was = flipFrom.current; flipFrom.current = null;
+    if (!was) return;
+    const els: any[] = Array.from((rootRef.current || document).querySelectorAll("[data-rkey], [data-rpill^='armed:']"));
+    // A slide still under way stops where it is: it was measured there, so the next one
+    // starts from that very spot.
+    els.forEach((el) => { if (el.getAnimations) el.getAnimations().forEach((a: any) => { if (a.id === "fl-flip") a.cancel(); }); });
+    const now = els.map((el) => el.getBoundingClientRect());
+    // A pill inside a session that travels is carried by it: it only makes up the difference.
+    const boxMove: any = {};
+    els.forEach((el, i) => { const key = el.getAttribute("data-rkey"), o = key && was.pos[key]; if (o) boxMove[key] = { x: o.l - now[i].left, y: o.t - now[i].top }; });
+    els.forEach((el, i) => {
+      const bk = el.getAttribute("data-rkey"), key = bk || el.getAttribute("data-rpill"), o = was.pos[key];
+      if (!o || !el.animate) return;
+      const home = bk ? null : el.closest("[data-rkey]"), carried = (home && boxMove[home.getAttribute("data-rkey")]) || { x: 0, y: 0 };
+      const dx = bk ? boxMove[bk].x : o.l - now[i].left - carried.x, dy = bk ? boxMove[bk].y : o.t - now[i].top - carried.y;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      const a: any = { transform: `translate(${dx}px, ${dy}px)` }, b: any = { transform: "translate(0px, 0px)" };
+      if (bk && bk === was.rider) { a.zIndex = b.zIndex = 4; a.backgroundColor = b.backgroundColor = C.card; a.boxShadow = b.boxShadow = `0 0 0 6px ${C.card}`; }
+      el.animate([a, b], { duration: was.dur, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }).id = "fl-flip";
+    });
+  });
   // Pill interactions: a long-press or double-click "arms" a pill (edit + delete icons show);
   // the pending-click timer is what tells a plain tick apart from the first half of a double.
   const [armedRoutineId, setArmedRoutineId] = useState<string | null>(null);
@@ -1987,8 +2208,6 @@ export default function FocusLogApp({ api }: any) {
 
   // Drag-to-reorder for the Today list. The order persists; on sync, queryToday keeps
   // already-ranked tasks in place and adds brand-new ones at the end.
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [overIndex, setOverIndex] = useState<number | null>(null);
   const moveTask = (from: number | null, to: number) => {
     if (from == null || from === to) return;
     // Indices refer to the displayed (tier-sorted) list; the result is saved as the new
@@ -2501,8 +2720,8 @@ export default function FocusLogApp({ api }: any) {
 
   // One Notion task row in the today list. Index is resolved against the master
   // orderedTasks so drag-reorder works the same whether the row sits in Work or Personal.
-  const renderTaskRow = (t: any) => {
-    const i = orderedTasks.indexOf(t);
+  // `dim`: a hidden row revealed by the header eye.
+  const renderTaskRow = (t: any, dim?: boolean) => {
     const key = t.id || t.task;
     const done = doneSess[key] || 0;
     const est = t.pomodoros || 0;
@@ -2512,10 +2731,18 @@ export default function FocusLogApp({ api }: any) {
     const showCat = !!t.category && settings.showCategoryInView !== false;
     const cat = showCat ? t.category : null;
     const titleText = showCat ? stripLeadingTag(t.task) : t.task;
-    const isDragging = dragIndex === i;
-    const isOver = overIndex === i && dragIndex !== null && dragIndex !== i;
     const isFrozen = frozenNames.includes(t.task);
     const personal = isPersonal(t);
+    // The row's place among the rows shown in its card, and how far its grip may carry it: a
+    // row only trades places with rows of its own tier, because the tier sort would put it
+    // back anywhere else. Dropped on place `k`, it takes the place of the row that was there.
+    const rowList = "task:" + (personal ? "personal" : "work");
+    const rows = (personal ? personalTasks : workTasks).filter((x: any) => showHidden || !isTaskHidden(x));
+    const vi = rows.indexOf(t), rowTier = tierOf(t);
+    let rowLo = vi, rowHi = vi;
+    while (rowLo > 0 && tierOf(rows[rowLo - 1]) === rowTier) rowLo--;
+    while (rowHi < rows.length - 1 && tierOf(rows[rowHi + 1]) === rowTier) rowHi++;
+    const rowLook = liftLook(rowList, vi);
     // Latest saved calibration per "+" round (and the finished-early one) feed the pip tooltips.
     const overInfo = [1, 2].map((r) => { const e = [...calibrations].reverse().find((c: any) => c.pageId === t.id && c.direction === "over" && c.round === r); return e ? e.reason + (e.note ? ": " + e.note : "") : null; });
     const underCal = [...calibrations].reverse().find((c: any) => c.pageId === t.id && c.direction === "under");
@@ -2524,16 +2751,13 @@ export default function FocusLogApp({ api }: any) {
         key={key}
         className="fl-task-row fl-act-row"
         aria-label={POWER_LABEL[t.power] || POWER_LABEL.Y}
-        onDragOver={(e) => { e.preventDefault(); if (overIndex !== i) setOverIndex(i); }}
-        onDrop={(e) => { e.preventDefault(); moveTask(dragIndex, i); setDragIndex(null); setOverIndex(null); }}
-        style={{ display: "flex", alignItems: "flex-start", gap: 11, padding: "9px 11px", borderRadius: 6, background: "#fff", border: `1px solid ${isOver ? C.ink : C.line}`, borderLeft: `4px solid ${POWER_COLOR[t.power] || POWER_COLOR.Y}`, boxShadow: isOver ? `inset 0 2px 0 ${C.ink}` : "none", opacity: isDragging ? 0.4 : 1 }}
+        data-lift={rowList}
+        style={{ position: "relative", display: "flex", alignItems: "flex-start", gap: 11, padding: "9px 11px", borderRadius: 6, background: "#fff", border: `1px solid ${C.line}`, borderLeft: `4px solid ${POWER_COLOR[t.power] || POWER_COLOR.Y}`, boxShadow: "none", opacity: dim ? 0.55 : 1, ...(rowLook.style || {}) }}
       >
         <span
-          draggable
-          onDragStart={(e) => { setDragIndex(i); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); }}
-          onDragEnd={() => { setDragIndex(null); setOverIndex(null); }}
+          {...liftGrip(rowList, vi, () => ({ lo: rowLo, hi: rowHi, commit: (from: number, k: number) => { if (k !== from && rows[from] && rows[k]) moveTask(orderedTasks.indexOf(rows[from]), orderedTasks.indexOf(rows[k])); } }))}
           aria-label="drag to reorder"
-          style={{ display: "grid", gridTemplateColumns: "3px 3px", gap: 3, cursor: "grab", flexShrink: 0, padding: "6px 1px 0" }}
+          style={{ display: "grid", gridTemplateColumns: "3px 3px", gap: 3, cursor: rowLook.lifted ? "grabbing" : "grab", flexShrink: 0, padding: "6px 1px 0", touchAction: "none" }}
         >
           {Array.from({ length: 6 }).map((_, k) => (<span key={k} style={{ width: 3, height: 3, borderRadius: "50%", background: C.faint }} />))}
         </span>
@@ -2612,6 +2836,11 @@ export default function FocusLogApp({ api }: any) {
     const turningOn = !cur.includes(id);
     const nextList = turningOn ? [...cur, id] : cur.filter((x: string) => x !== id);
     const next = { ...routineDone, [todayKey]: nextList };
+    // Note where things stand, and which session this step belongs to, for the slide that
+    // follows if the tick re-ranks the list.
+    let rider: string | null = null;
+    (rootRef.current || document).querySelectorAll("[data-rpill]").forEach((el: any) => { if (el.getAttribute("data-rpill") === "armed:" + id) { const home = el.closest("[data-rkey]"); if (home) rider = home.getAttribute("data-rkey"); } });
+    flipNote(rider);
     setRoutineDone(next);
     api.saveRoutineDone && api.saveRoutineDone(next);
     // Anchor prompt (after X, do Y): the moment the LAST morning step is ticked, offer the
@@ -2645,7 +2874,7 @@ export default function FocusLogApp({ api }: any) {
   const addRoutine = (which: string) => {
     const name = (which === "morning" ? newMorning : newNight).trim();
     if (!name) return;
-    const next = [...routineList(which), { id: "r" + Date.now(), name, pomo: routineGroupCount(which) - 1 }];
+    const next = [...routineList(which), { id: "r" + Date.now(), name, pomo: routineLastSeat(which) }];
     routineSaver(which)(next);
     refreshRoutineBlocks(which, next);
     if (which === "morning") setNewMorning(""); else setNewNight("");
@@ -2686,6 +2915,38 @@ export default function FocusLogApp({ api }: any) {
     routineSaver(which)(a);
     refreshRoutineBlocks(which, a);
   };
+  // Seat one step in session `seat`, at place `at` among that session's other steps. Every
+  // stamp is made explicit first, as moveRoutine does, so a move never re-seats unstamped
+  // neighbours. An empty session takes the step after the last step of any session up to it.
+  const placeRoutineStep = (which: string, id: string, seat: number, at: number) => {
+    const list = routineList(which);
+    const effOf: any = {};
+    groupRoutineByPomo(list, which).forEach((g: any, gi: number) => g.steps.forEach((s: any) => { effOf[s.id] = gi; }));
+    const me = list.find((x: any) => x.id === id);
+    if (!me) return;
+    const rest = list.filter((x: any) => x.id !== id).map((x: any) => ({ ...x, pomo: effOf[x.id] }));
+    const mates = rest.filter((x: any) => x.pomo === seat);
+    let to = 0;
+    if (at < mates.length) to = rest.indexOf(mates[Math.max(0, at)]);
+    else if (mates.length) to = rest.indexOf(mates[mates.length - 1]) + 1;
+    else rest.forEach((x: any, i: number) => { if (x.pomo <= seat) to = i + 1; });
+    const next = rest.slice(); next.splice(to, 0, { ...me, pomo: seat });
+    if (effOf[id] === seat && next.every((x: any, i: number) => x.id === list[i].id)) return;   // it is where it was
+    routineSaver(which)(next);
+    refreshRoutineBlocks(which, next);
+  };
+  // Re-seat a routine's sessions: `seq` names, seat by seat, the old seat that moves in. The
+  // steps keep their order inside their session, and their ticks, which hang on the step ids.
+  // The flat list is rewritten session by session, because the Timeline packs steps in list
+  // order and has to follow.
+  const reseatRoutineSessions = (which: string, seq: number[]) => {
+    const groups = groupRoutineByPomo(routineList(which), which);
+    if (seq.length !== groups.length || seq.slice().sort((a, b) => a - b).some((v, i) => v !== i) || seq.every((v, i) => v === i)) return;
+    const next: any[] = [];
+    seq.forEach((old: number, seat: number) => groups[old].steps.forEach((s: any) => next.push({ ...s, pomo: seat })));
+    routineSaver(which)(next);
+    refreshRoutineBlocks(which, next);
+  };
   const renderRoutineBlock = (which: string, hideHeader?: boolean) => {
     const list = routineList(which);
     const relax = dayMode === "relax";
@@ -2696,8 +2957,132 @@ export default function FocusLogApp({ api }: any) {
     const tick = relax ? C.better : MODE_COLORS.work.solid;
     const addLabel = which === "morning" ? "add a morning step" : "add a night step";
     const clearHold = () => { if (routineHold.current) { window.clearTimeout(routineHold.current); routineHold.current = null; } };
-    // The add pill lives at the tail of the LAST group (or stands alone when the list is
-    // empty / the last group is folded). Click = an inline input; Enter chains more adds;
+    const { groups, order, finished } = routineSessionOrder(which);
+    const lastSeat = order.length ? order[order.length - 1] : 0;
+    // On a touch-first device the pills keep their built-in drag; with a mouse they are carried
+    // by the pointer, below.
+    const coarse = typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    // --- A step carried by the pointer ---
+    const drag = pillDrag && pillDrag.w === which ? pillDrag : null;
+    const dragged = drag ? list.find((x: any) => x.id === drag.id) : null;
+    // A session's steps as shown: with a step in flight, without it where it was and with its
+    // stand-in where it would land.
+    const stepsShown = (gi: number) => {
+      const steps = groups[gi].steps;
+      if (!drag || !dragged) return steps;
+      const rest = steps.filter((s: any) => s.id !== drag.id);
+      if (gi !== drag.seat) return rest;
+      const at = Math.max(0, Math.min(rest.length, drag.at));
+      return [...rest.slice(0, at), { ...dragged, stand: true }, ...rest.slice(at)];
+    };
+    // Where the pointer says the step should land: the session it is over (or nearest to, by
+    // height), and in that session the first step it comes before, reading the rows like text.
+    // All of it is read from the layout itself, in the block's own coordinates: offsets, which a
+    // slide still under way does not change.
+    const pillAim = (p: any) => {
+      const root = p.root as HTMLElement, rr = root.getBoundingClientRect();
+      const X = p.x - rr.left, Y = p.y - rr.top;
+      const boxes = Array.from(root.querySelectorAll("[data-rsession]")) as HTMLElement[];
+      if (!boxes.length) return null;
+      // While the pointer is inside the place being held, nothing changes: the gap has followed it.
+      const held = (Array.from(root.querySelectorAll("[data-rpill]")) as HTMLElement[]).find((el) => el.getAttribute("data-rpill") === "stand:" + p.step);
+      const heldIn = held ? (held.closest("[data-rsession]") as HTMLElement | null) : null;
+      if (held && heldIn) {
+        const l = heldIn.offsetLeft + held.offsetLeft, t = heldIn.offsetTop + held.offsetTop;
+        if (X >= l - 3 && X <= l + held.offsetWidth + 3 && Y >= t - 3 && Y <= t + held.offsetHeight + 3) return { seat: p.seat, at: p.at };
+      }
+      let bi = boxes.length - 1;
+      for (let i = 0; i < boxes.length - 1; i++) { if (Y < (boxes[i].offsetTop + boxes[i].offsetHeight + boxes[i + 1].offsetTop) / 2) { bi = i; break; } }
+      const box = boxes[bi];
+      // The step in flight is not one of its own neighbours: neither its stand-in nor, in the
+      // instant before that is drawn, its own pill.
+      const pills = (Array.from(box.querySelectorAll("[data-rpill]")) as HTMLElement[]).filter((el) => { const k = el.getAttribute("data-rpill") || ""; return k !== "stand:" + p.step && k !== "armed:" + p.step; });
+      let at = pills.length;
+      for (let i = 0; i < pills.length; i++) {
+        const el = pills[i], top = box.offsetTop + el.offsetTop, left = box.offsetLeft + el.offsetLeft;
+        if (Y < top || (Y <= top + el.offsetHeight && X < left + el.offsetWidth / 2)) { at = i; break; }
+      }
+      return { seat: Number(box.getAttribute("data-rseat")), at };
+    };
+    // The copy follows the pointer, held where the pill was grabbed. It may wander a little
+    // past the block, not far: it would stretch the pane's scroll range.
+    const pillPlace = (p: any) => {
+      const g = pillGhost.current as HTMLElement | null;
+      if (!g || !p.root) return;
+      const rr = p.root.getBoundingClientRect();
+      g.style.transform = `translate(${p.x - rr.left - p.gx}px, ${Math.max(-24, Math.min(p.root.offsetHeight - p.ht + 24, p.y - rr.top - p.gy))}px)`;
+    };
+    const pillFollow = (p: any) => {
+      pillPlace(p);
+      const now = performance.now();
+      if (now - (p.tAim || 0) < 90) { p.late = true; return; }   // let one slide get under way before the next
+      p.late = false;
+      const aim = pillAim(p);
+      if (!aim || (aim.seat === p.seat && aim.at === p.at)) return;
+      p.seat = aim.seat; p.at = aim.at; p.tAim = now;
+      flipNote(null, 150);
+      setPillDrag((s: any) => (s ? { ...s, seat: aim.seat, at: aim.at } : s));
+    };
+    // A press on a pill is a tick, or a hold, until the pointer has travelled a little (or left
+    // the pill with the button down). From then on the block holds the pointer, and the click
+    // that may follow is not a tick.
+    const pillGrab = (e: any, it: any, gi: number, at: number) => {
+      if (e.pointerType === "touch" || e.button !== 0 || lift || pillDrag || liftPtr.current || pillPtr.current) return;
+      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      pillPtr.current = { w: which, step: it.id, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, gx: e.clientX - r.left, gy: e.clientY - r.top, wd: r.width, ht: r.height, seat: gi, at, live: false };
+    };
+    const pillPending = () => { const p = pillPtr.current; return p && p.w === which && !p.live ? p : null; };
+    const pillStir = (e: any, leaving?: boolean) => {
+      const p = pillPending();
+      if (!p || p.id !== e.pointerId) return;
+      p.x = e.clientX; p.y = e.clientY;
+      if (!(e.buttons & 1)) { pillPtr.current = null; return; }
+      if (!leaving && Math.abs(p.x - p.x0) + Math.abs(p.y - p.y0) < 5) return;
+      const root = (e.currentTarget as HTMLElement).closest("[data-rblock]") as HTMLElement | null;
+      if (!root) { pillPtr.current = null; return; }
+      clearHold(); routineHoldFired.current = true;
+      p.root = root; p.live = true;
+      try { root.setPointerCapture(p.id); } catch {}
+      dragBegin(p, root, () => pillFollow(p), () => { if (p.late && performance.now() - (p.tAim || 0) >= 90) pillFollow(p); });
+      const hold = (Array.from(root.querySelectorAll("[data-rsession]")) as HTMLElement[]).map((b) => b.offsetHeight);
+      setPillDrag({ w: which, id: p.step, seat: p.seat, at: p.at, wd: p.wd, ht: p.ht, hold });
+    };
+    const pillLive = (e: any) => { const p = pillPtr.current; return p && p.w === which && p.id === e.pointerId && p.live && !p.over ? p : null; };
+    const pillMove = (e: any) => { const p = pillLive(e); if (!p) return; p.x = e.clientX; p.y = e.clientY; pillFollow(p); };
+    // Let go: the copy glides onto the stand-in, then the step lands for real. The list already
+    // shows it there, so nothing else moves, unless the move finished or reopened a session.
+    const pillDrop = (e: any) => {
+      const p = pillLive(e); if (!p) return;
+      dragStop(p);
+      try { p.root.releasePointerCapture(p.id); } catch {}
+      // Where it is let go is where it lands: one last reading of the place, whatever the
+      // pacing above held back.
+      p.x = e.clientX; p.y = e.clientY;
+      const aim = pillAim(p);
+      const late = !!aim && (aim.seat !== p.seat || aim.at !== p.at);
+      if (aim && late) { p.seat = aim.seat; p.at = aim.at; flipNote(null, 150); setPillDrag((s: any) => (s ? { ...s, seat: aim.seat, at: aim.at } : s)); }
+      const step = p.step, seat = p.seat, at = p.at;
+      const settle = () => {
+        const g = pillGhost.current as HTMLElement | null;
+        const stand = (Array.from(p.root.querySelectorAll("[data-rpill]")) as HTMLElement[]).find((el) => el.getAttribute("data-rpill") === "stand:" + step);
+        const home = stand ? (stand.closest("[data-rsession]") as HTMLElement | null) : null;
+        if (g && stand && home) {
+          g.style.transition = "transform 150ms ease, box-shadow 150ms ease";
+          g.style.boxShadow = "0 0 0 rgba(43, 39, 35, 0)";
+          g.style.transform = `translate(${home.offsetLeft + stand.offsetLeft}px, ${home.offsetTop + stand.offsetTop}px)`;
+        }
+        p.timer = window.setTimeout(() => { if (pillPtr.current === p) pillPtr.current = null; dragTidy(p); flipNote(null, 220); placeRoutineStep(which, step, seat, at); setPillDrag(null); }, 160);
+      };
+      if (late) p.timer = window.setTimeout(settle, 40); else settle();   // a late reading has to be drawn first
+    };
+    const pillAbort = (e: any) => {
+      const p = pillLive(e); if (!p) return;
+      dragStop(p); dragTidy(p);
+      pillPtr.current = null; flipNote(null, 150); setPillDrag(null);
+    };
+    // The add pill has a row of its own under the sessions (it used to ride in the last
+    // session's row, and would have hopped between sessions as they were rearranged). What it
+    // adds joins the session shown last. Click = an inline input; Enter chains more adds;
     // clicking anywhere else commits whatever is typed (the document listener).
     const addPill = addingRoutine === which ? (
       <span key="add" data-rpill={"add:" + which} style={{ display: "inline-flex", alignItems: "center", padding: "4px 12px", borderRadius: 999, border: `1.5px dashed ${theme.bar}`, background: C.paper }}>
@@ -2709,10 +3094,12 @@ export default function FocusLogApp({ api }: any) {
     ) : (
       <button key="add" onClick={() => setAddingRoutine(which)} aria-label={addLabel}
         onDragOver={(e) => { e.preventDefault(); if (!routineOver || routineOver.w !== which || routineOver.i !== list.length) setRoutineOver({ w: which, i: list.length }); }}
-        onDrop={(e) => { e.preventDefault(); e.stopPropagation(); if (routineDrag && routineDrag.w === which) moveRoutine(which, routineDrag.i, list.length, routineGroupCount(which) - 1); setRoutineDrag(null); setRoutineOver(null); }}
+        onDrop={(e) => { e.preventDefault(); e.stopPropagation(); if (routineDrag && routineDrag.w === which) moveRoutine(which, routineDrag.i, list.length, lastSeat); setRoutineDrag(null); setRoutineOver(null); }}
         style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "5px 12px", height: "auto", borderRadius: 999, border: `1.5px dashed ${C.faint}`, background: "transparent", color: C.muted, boxShadow: "none", fontSize: 12.5, fontFamily: "var(--fl-display)", cursor: "pointer" }}>+ {addLabel}</button>
     );
-    const renderPill = (it: any, i: number, gi: number) => {
+    const renderPill = (it: any, i: number, gi: number, at: number) => {
+      // The stand-in of a step in flight: its size, nothing to see.
+      if (it.stand && drag) return <span key={it.id} data-rpill={"stand:" + it.id} style={{ width: drag.wd, height: drag.ht, maxWidth: "100%", flexShrink: 0, boxSizing: "border-box", borderRadius: 999 }} />;
       const done = isRoutineDone(it.id);
       const dragging = !!routineDrag && routineDrag.w === which && routineDrag.i === i;
       const over = !!routineOver && routineOver.w === which && routineOver.i === i && !!routineDrag && !dragging;
@@ -2731,13 +3118,16 @@ export default function FocusLogApp({ api }: any) {
       }
       const armed = armedRoutineId === it.id;
       return (
-        <span key={it.id} data-rpill={"armed:" + it.id} draggable={!armed}
+        <span key={it.id} data-rpill={"armed:" + it.id} draggable={!armed && coarse}
           onDragStart={(e) => { clearHold(); setRoutineDrag({ w: which, i }); e.dataTransfer.effectAllowed = "move"; }}
           onDragEnd={() => { setRoutineDrag(null); setRoutineOver(null); }}
           onDragOver={(e) => { e.preventDefault(); if (!routineOver || routineOver.w !== which || routineOver.i !== i) setRoutineOver({ w: which, i }); }}
           onDrop={(e) => { e.preventDefault(); e.stopPropagation(); if (routineDrag && routineDrag.w === which) moveRoutine(which, routineDrag.i, i, gi); setRoutineDrag(null); setRoutineOver(null); }}
-          onPointerDown={() => { routineHoldFired.current = false; clearHold(); routineHold.current = window.setTimeout(() => { routineHold.current = null; routineHoldFired.current = true; setArmedRoutineId(it.id); }, 500); }}
-          onPointerUp={clearHold} onPointerLeave={clearHold} onPointerCancel={clearHold}
+          onPointerDown={(e) => { routineHoldFired.current = false; clearHold(); routineHold.current = window.setTimeout(() => { routineHold.current = null; routineHoldFired.current = true; setArmedRoutineId(it.id); }, 500); if (!armed && !coarse) pillGrab(e, it, gi, at); }}
+          onPointerMove={(e) => pillStir(e)}
+          onPointerUp={() => { clearHold(); if (pillPending()) pillPtr.current = null; }}
+          onPointerLeave={(e) => { clearHold(); pillStir(e, true); }}
+          onPointerCancel={() => { clearHold(); if (pillPending()) pillPtr.current = null; }}
           onClick={() => {
             if (routineHoldFired.current) { routineHoldFired.current = false; return; }   // the click that ends a long-press
             if (armed) return;                                                            // the icons own an armed pill's clicks
@@ -2758,28 +3148,46 @@ export default function FocusLogApp({ api }: any) {
       );
     };
     return (
-      <div>
+      <div data-rblock={which} onPointerMove={pillMove} onPointerUp={pillDrop} onPointerCancel={pillAbort} onLostPointerCapture={pillAbort} style={{ position: "relative", cursor: drag ? "grabbing" : undefined }}>
         {!hideHeader && <h3 style={{ fontFamily: "var(--fl-display)", fontSize: 16, color: C.ink, margin: "0 0 10px" }}>{label}</h3>}
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           {(() => {
           // Declared sessions: exactly N groups (the My day pomodoro settings), steps seated
-          // by their `pomo` stamp. Every session's row is a drop target, so a pill can move
-          // between sessions freely; an empty session shows a dashed slot during a drag.
-          const groups = groupRoutineByPomo(list, which);
+          // by their `pomo` stamp. A pill can move between sessions freely (see the pill's drag
+          // above); an empty session shows a dashed slot while one is carried.
+          // They are listed in today's order (finished ones on top, see routineSessionOrder):
+          // `gi` is a session's stored seat, which the pills' handlers deal in, `di` its place
+          // today, which the titles and the grip deal in.
+          // A whole session moves by the grip in front of its title: six dots that hang in the
+          // card's left margin and show only while the title line is hovered (the fl-rgrip
+          // rules in styles.css), so nothing in the card shifts when they appear.
           if (!list.length) return <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>{addPill}</div>;
           const idxOf: any = {}; list.forEach((x: any, i: number) => { idxOf[x.id] = i; });
           const effOf: any = {}; groups.forEach((g: any, gi: number) => g.steps.forEach((s: any) => { effOf[s.id] = gi; }));
           // Appending to a session inserts after the last step of any session up to it.
           const endIdx = (gi: number) => { let at = 0; list.forEach((x: any, i: number) => { if (effOf[x.id] <= gi) at = i + 1; }); return at; };
-          return groups.map((g: any, gi: number) => {
-            const gname = routineGroupName(which, gi, groups.length);
-            const gDone = g.steps.length > 0 && g.steps.every((it: any) => isRoutineDone(it.id));
-            const last = gi === groups.length - 1;
-            const dropHint = !g.steps.length && !last && !!routineDrag && routineDrag.w === which;
+          return [...order.map((gi: number, di: number) => {
+            const g = groups[gi], steps = stepsShown(gi);
+            // While a session is in flight the others already show where they would end up:
+            // their place, and with it their title.
+            const look = liftLook("session:" + which, di, true), lifted = look.lifted;
+            const gname = routineGroupName(which, look.place, groups.length);
+            const gDone = di < finished;
+            const dropHint = !steps.length && ((!!routineDrag && routineDrag.w === which) || !!drag);
+            const box: any = { position: "relative", display: "flex", flexDirection: "column", gap: 4, marginTop: di ? 8 : 0, ...(look.style || {}) };
+            if (drag && drag.hold[di] != null) box.minHeight = drag.hold[di];
             // Pills carry their own done state, so a finished group just strikes its name.
             return (
-              <React.Fragment key={"g" + gi}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: gi ? 8 : 0, padding: "0 2px" }}>
+              <div key={"g" + di} data-lift={"session:" + which} data-rsession={di} data-rseat={gi} data-rkey={which + ":" + gi} style={box}>
+                <div className="fl-rhead" style={{ position: "relative", display: "flex", alignItems: "center", gap: 6, padding: "0 2px" }}>
+                  {!gDone && groups.length - finished > 1 && (
+                    <span className={"fl-rgrip" + (lifted ? " is-on" : "")}
+                      {...liftGrip("session:" + which, di, () => ({ lo: finished, hi: groups.length - 1, commit: (from: number, k: number) => reseatRoutineSessions(which, routineSeatsAfterMove(order, finished, from, k)) }))}
+                      aria-label={`drag "${gname}" to another place`}
+                      style={{ position: "absolute", left: -15, top: 0, bottom: 0, width: 15, display: "grid", gridTemplateColumns: "3px 3px", gap: 3, alignContent: "center", justifyContent: "center", cursor: lifted ? "grabbing" : "grab", touchAction: "none" }}>
+                      {Array.from({ length: 6 }).map((_, k) => (<span key={k} style={{ width: 3, height: 3, borderRadius: "50%", background: C.muted }} />))}
+                    </span>
+                  )}
                   <span style={{ fontSize: 12, fontWeight: 600, color: C.muted, fontFamily: "var(--fl-display)", textDecoration: gDone ? "line-through" : "none" }}>{gname}</span>
                   {gDone
                     ? <span aria-label={`"${gname}" is finished`} style={{ width: 20, height: 20, minWidth: 20, borderRadius: 999, background: "rgb(144, 213, 144)", color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><CheckSolidIcon size={10} /></span>
@@ -2787,15 +3195,22 @@ export default function FocusLogApp({ api }: any) {
                 </div>
                 <div onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => { e.preventDefault(); if (routineDrag && routineDrag.w === which) moveRoutine(which, routineDrag.i, endIdx(gi), gi); setRoutineDrag(null); setRoutineOver(null); }}
-                  style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, padding: "2px 0 0 14px", minHeight: g.steps.length || last ? undefined : 24, border: dropHint ? `1.5px dashed ${C.faint}` : "none", borderRadius: 999, marginLeft: dropHint ? 14 : 0, paddingLeft: dropHint ? 0 : 14 }}>
-                  {g.steps.map((it: any) => renderPill(it, idxOf[it.id], gi))}
-                  {last && addPill}
+                  style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, padding: "2px 0 0 14px", minHeight: steps.length ? undefined : 24, border: dropHint ? `1.5px dashed ${C.faint}` : "none", borderRadius: 999, marginLeft: dropHint ? 14 : 0, paddingLeft: dropHint ? 0 : 14 }}>
+                  {steps.map((it: any, n: number) => renderPill(it, idxOf[it.id], gi, n))}
                 </div>
-              </React.Fragment>
+              </div>
             );
-          });
+          }), <div key="add" data-rkey={which + ":add"} style={{ display: "flex", flexWrap: "wrap", gap: 6, padding: "2px 0 0 14px" }}>{addPill}</div>];
           })()}
         </div>
+        {drag && dragged && (
+          // The copy of the step in flight. Its transform is the pointer's (pillPlace), never React's.
+          <span ref={(el) => { pillGhost.current = el; if (el && pillPtr.current) pillPlace(pillPtr.current); }}
+            style={{ position: "absolute", left: 0, top: 0, width: drag.wd, boxSizing: "border-box", zIndex: 6, pointerEvents: "none", display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 12px", borderRadius: 999, fontSize: 12.5, fontFamily: "var(--fl-display)", background: theme[relax ? "relax" : "work"], border: `1.5px solid ${theme.bar}`, color: isRoutineDone(dragged.id) ? C.muted : C.ink, boxShadow: "0 8px 18px rgba(43, 39, 35, 0.24)" }}>
+            {isRoutineDone(dragged.id) && <span style={{ color: tick, display: "inline-flex", flexShrink: 0 }}><CheckIcon size={11} /></span>}
+            <span style={{ textDecoration: isRoutineDone(dragged.id) ? "line-through" : "none", overflowWrap: "anywhere", minWidth: 0 }}>{dragged.name}</span>
+          </span>
+        )}
       </div>
     );
   };
@@ -2957,6 +3372,22 @@ export default function FocusLogApp({ api }: any) {
     });
     return groups;
   };
+  // Today's order of a routine's sessions. A finished session (every step ticked) rises to the
+  // top for the rest of the day, in the order the sessions were finished: today's done list is
+  // kept in tick order, so a session's finishing moment is the place of its last tick. The
+  // others follow as arranged. This is only how today is shown: the stored seats do not change,
+  // so tomorrow starts in the arranged order again. `order` lists stored seats, and its first
+  // `finished` entries are the finished sessions.
+  const routineSessionOrder = (which: string) => {
+    const groups = groupRoutineByPomo(routineList(which), which);
+    const tickAt: any = {}; (routineDone[todayKey] || []).forEach((id: string, i: number) => { tickAt[id] = i; });
+    const doneAt = groups.map((g: any) => (g.steps.length > 0 && g.steps.every((s: any) => tickAt[s.id] != null) ? Math.max(...g.steps.map((s: any) => tickAt[s.id])) : -1));
+    const seats = groups.map((_: any, i: number) => i);
+    const fin = seats.filter((i: number) => doneAt[i] >= 0).sort((a: number, b: number) => doneAt[a] - doneAt[b]);
+    return { groups, order: [...fin, ...seats.filter((i: number) => doneAt[i] < 0)], finished: fin.length };
+  };
+  // New steps join the session shown last: the last seat, unless that one is finished and has risen.
+  const routineLastSeat = (which: string) => { const o = routineSessionOrder(which).order; return o.length ? o[o.length - 1] : 0; };
   // Smart rule: a plan never ends on a break — drop any break/long-break left at the tail.
   const mkBreak = (start: number, k: string) => ({ id: (k === "longbreak" ? "lb" : "sb") + Date.now() + "_" + Math.round(start), kind: k, name: k === "longbreak" ? "Long break" : "Break", start, dur: k === "longbreak" ? (settings.longBreakMinutes || 20) : (settings.breakMinutes || 5) });
   const buildInitialPlan = () => {
@@ -3699,9 +4130,7 @@ export default function FocusLogApp({ api }: any) {
           </div>
           </div>
         )}
-        {workTasks.filter((t: any) => showHidden || !isTaskHidden(t)).map((t: any) => (
-          isTaskHidden(t) ? <div key={"hid" + (t.id || t.task)} style={{ opacity: 0.55 }}>{renderTaskRow(t)}</div> : renderTaskRow(t)
-        ))}
+        {workTasks.filter((t: any) => showHidden || !isTaskHidden(t)).map((t: any) => renderTaskRow(t, isTaskHidden(t)))}
       </div>
     );
     return (
@@ -3710,9 +4139,7 @@ export default function FocusLogApp({ api }: any) {
           <h3 style={{ fontFamily: "var(--fl-display)", fontSize: 16, color: C.ink, margin: 0, flex: 1, minWidth: 0 }}><SectionIcon src={swanImg} /> Personal</h3>
           {hiddenEye(personalTasks)}
         </div>
-        {personalTasks.filter((t: any) => showHidden || !isTaskHidden(t)).map((t: any) => (
-          isTaskHidden(t) ? <div key={"hid" + (t.id || t.task)} style={{ opacity: 0.55 }}>{renderTaskRow(t)}</div> : renderTaskRow(t)
-        ))}
+        {personalTasks.filter((t: any) => showHidden || !isTaskHidden(t)).map((t: any) => renderTaskRow(t, isTaskHidden(t)))}
       </div>
     );
   };
@@ -4037,9 +4464,11 @@ export default function FocusLogApp({ api }: any) {
           </ul>
           <div style={{ fontWeight: 600, margin: "8px 0 2px" }}>On hover</div>
           <ul style={{ margin: 0, paddingLeft: 18 }}>
-          <li>Drag the dots to reorder; the person/briefcase moves a task between Personal and Work.</li>
+          <li>Drag the dots to reorder: the row follows the pointer and the others slide aside to show where it will land. A row trades places only with rows of its own rank (bookmarked, King, Must, Aim, Bonus). The person/briefcase moves a task between Personal and Work.</li>
           <li>The bookmark pins a task to the top by name, so it survives the daily re-created Notion tasks.</li>
           <li>The play button runs a pomodoro on that task.</li>
+          <li>On a routine pomodoro's title line, six dots appear in the margin. Drag them and that pomodoro follows the pointer while the others slide aside to show where it will land; the titles renumber. A step (a pill) drags the same way, inside its pomodoro or into another.</li>
+          <li>A finished routine pomodoro rises to the top for the rest of the day. The order you arranged comes back tomorrow.</li>
           </ul>
           </InfoHover>
           )}

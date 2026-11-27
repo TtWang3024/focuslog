@@ -73,6 +73,13 @@
 /* An open dots menu keeps its button lit while the cursor is inside the menu card. */
 .workspace-leaf-content[data-type="focuslog-view"] .fl-task-row .fl-collapse.is-on { visibility: visible; }
 .workspace-leaf-content[data-type="focuslog-view"] .fl-rowact.is-on { opacity: 1; }
+/* The grip that moves a whole routine pomodoro (.fl-rgrip, six dots) hangs in the card's left
+   margin in front of the session title, outside the flow, so nothing shifts when it shows.
+   It wakes only while the title line (.fl-rhead) is hovered, and stays lit on the session in
+   flight. Asleep it takes no pointer events: the margin alone never wakes it. */
+.workspace-leaf-content[data-type="focuslog-view"] .fl-rgrip { opacity: 0; pointer-events: none; transition: opacity 0.12s ease; }
+.workspace-leaf-content[data-type="focuslog-view"] .fl-rhead:hover .fl-rgrip,
+.workspace-leaf-content[data-type="focuslog-view"] .fl-rgrip.is-on { opacity: 1; pointer-events: auto; }
 /* The per-task lock toggle collapses its space (not just its icon) until the row is hovered. */
 .workspace-leaf-content[data-type="focuslog-view"] .fl-collapse { display: none !important; }
 .workspace-leaf-content[data-type="focuslog-view"] .fl-act-row:hover .fl-collapse { display: inline-flex !important; }
